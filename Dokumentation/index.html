@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Labor Embedded-Software – Versuch 1–3: GPS/CDMA-Decoder</title>
+<style>
+  :root {
+    --bg: #f7f8fa; --card: #ffffff; --ink: #1c2430; --muted: #5b6774;
+    --accent: #0b6bcb; --accent2: #0a8f5b; --warn: #c2410c; --line: #dde3ea;
+    --code-bg: #0f172a; --code-ink: #dbe4f0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Segoe UI", system-ui, sans-serif;
+  }
+  header.hero {
+    background: linear-gradient(135deg, #0b2a4a, #0b6bcb);
+    color: #fff; padding: 2.2rem 1.5rem 1.6rem;
+  }
+  header.hero h1 { margin: 0 0 .3rem; font-size: 1.7rem; }
+  header.hero p { margin: 0; opacity: .85; max-width: 60rem; }
+  nav {
+    position: sticky; top: 0; z-index: 10; background: #fff;
+    border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap;
+    gap: .2rem; padding: .4rem 1rem; box-shadow: 0 1px 4px rgba(0,0,0,.06);
+  }
+  nav a {
+    text-decoration: none; color: var(--ink); padding: .35rem .8rem;
+    border-radius: .5rem; font-weight: 600; font-size: .92rem;
+  }
+  nav a:hover { background: #e8f1fb; color: var(--accent); }
+  main { max-width: 62rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+  section.card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: .8rem; padding: 1.4rem 1.6rem; margin: 1.4rem 0;
+  }
+  h2 { margin-top: .2rem; color: #0b2a4a; border-bottom: 2px solid var(--line); padding-bottom: .4rem; }
+  h3 { color: #123a63; margin-bottom: .4rem; }
+  .demo {
+    border: 1px dashed #b9c6d4; background: #f2f7fc; border-radius: .6rem;
+    padding: 1rem 1.1rem; margin: 1rem 0;
+  }
+  .demo h4 { margin: 0 0 .6rem; color: var(--accent); font-size: 1rem; }
+  .row { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; margin: .5rem 0; }
+  label { font-weight: 600; font-size: .92rem; }
+  select, button {
+    font: inherit; padding: .3rem .6rem; border-radius: .45rem;
+    border: 1px solid #b9c6d4; background: #fff;
+  }
+  button { cursor: pointer; background: var(--accent); color: #fff; border: none; font-weight: 600; }
+  button.secondary { background: #64748b; }
+  button:hover { filter: brightness(1.1); }
+  input[type=range] { flex: 1; min-width: 10rem; accent-color: var(--accent); }
+  canvas { width: 100%; height: auto; background: #fff; border: 1px solid var(--line); border-radius: .4rem; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .93rem; }
+  th, td { border: 1px solid var(--line); padding: .35rem .6rem; text-align: left; }
+  th { background: #eef3f8; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  pre {
+    background: var(--code-bg); color: var(--code-ink); padding: .9rem 1rem;
+    border-radius: .5rem; overflow-x: auto; font-size: .84rem; line-height: 1.5;
+  }
+  code.inline { background: #e8edf3; padding: .1rem .35rem; border-radius: .3rem; font-size: .9em; }
+  .formula {
+    background: #eef7f1; border-left: 4px solid var(--accent2);
+    padding: .5rem .9rem; margin: .7rem 0; font-family: Georgia, serif; font-size: 1.02rem;
+  }
+  .note { border-left: 4px solid var(--warn); background: #fdf3ec; padding: .5rem .9rem; margin: .7rem 0; }
+  .pill { display: inline-block; background: #e8f1fb; color: var(--accent); border-radius: 1rem; padding: .1rem .7rem; font-size: .85rem; font-weight: 700; margin-right: .3rem; }
+  .lfsr { display: flex; gap: 3px; margin: .3rem 0; }
+  .lfsr .cell {
+    width: 2.1rem; height: 2.1rem; display: flex; align-items: center; justify-content: center;
+    border: 2px solid #94a3b8; border-radius: .35rem; font-weight: 700; background: #fff;
+    font-variant-numeric: tabular-nums;
+  }
+  .lfsr .cell.one { background: #0b6bcb; color: #fff; border-color: #0b6bcb; }
+  .lfsr .cell.tap { outline: 3px solid #f59e0b; outline-offset: 1px; }
+  .lfsr .cell.fb { outline: 3px solid #0a8f5b; outline-offset: 1px; }
+  .small { font-size: .85rem; color: var(--muted); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+  .stat { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .hit { color: var(--accent2); font-weight: 700; }
+  .miss { color: var(--muted); }
+  footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 1rem; }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <h1>GPS/CDMA-Decoder — Labor Embedded-Software, Versuche 1–3</h1>
+  <p>Ein interaktives Dokument: Alle Prinzipien (CDMA, Gold-Codes, LFSR, Kreuzkorrelation,
+     Peak-Erkennung), die drei Aufgaben (C++-Decoder, Optimierung + C-Portierung, Laufzeitmessung)
+     und Live-Demos, die mit dem <b>echten Summensignal</b> aus <code>gps_sequence_7.txt</code> rechnen.</p>
+</header>
+
+<nav>
+  <a href="#grundlagen">Grundlagen</a>
+  <a href="#lfsr">LFSR &amp; Gold-Codes</a>
+  <a href="#korrelation">Korrelation</a>
+  <a href="#aufgabe1">Aufgabe 1 (C++)</a>
+  <a href="#aufgabe2">Aufgabe 2 (Optimierung + C)</a>
+  <a href="#aufgabe3">Aufgabe 3 (Laufzeit)</a>
+</nav>
+
+<main>
+
+<!-- ============================================================ -->
+<section class="card" id="grundlagen">
+  <h2>Grundlagen: Warum CDMA — und was der Decoder tut</h2>
+
+  <h3>Das Problem</h3>
+  <p>Alle GPS-Satelliten senden <b>zur selben Zeit auf derselben Frequenz</b> (L1, 1575,42 MHz).
+     Beim Empfänger überlagern sich die Signale aller sichtbaren Satelliten zu einem einzigen
+     <b>Summensignal</b>. Trotzdem muss der Empfänger jeden Satelliten einzeln herausfiltern,
+     sein Datenbit bestimmen und die Laufzeit (Position der Sequenz) messen.</p>
+
+  <h3>Die Lösung: CDMA (Code Division Multiple Access)</h3>
+  <p>Jeder Satellit besitzt einen eigenen, fast orthogonalen Spreizcode (<b>Gold-Code</b>) aus
+     1023 <b>Chips</b> (±1). Ein Datenbit wird über die komplette Chipsequenz „gespreizt“:</p>
+  <ul>
+    <li><b>Bit 1</b> → Sequenz unverändert senden (+code)</li>
+    <li><b>Bit 0</b> → Sequenz invertiert senden (−code)</li>
+  </ul>
+  <p>Da die Codes verschiedener Satelliten nahezu unkorreliert sind, hebt sich beim Korrelieren
+     mit „seinem“ Code nur der passende Satellit aus dem Summensignal ab — alle anderen wirken
+     wie Rauschen. Die Werte im Summensignal reichen hier von −4 bis +4: vier Satelliten senden
+     gleichzeitig, und an manchen Positionen löschen sich Chips gegenseitig aus (Wert 0).</p>
+
+  <div class="formula">
+    Summensignal[i] = Σ<sub>Satelliten s</sub> bitVorzeichen(s) · code<sub>s</sub>[(i − delta<sub>s</sub>) mod 1023]
+  </div>
+
+  <div class="demo">
+    <h4>Live-Demo: Sender bauen, Summensignal erzeugen, wieder decodieren</h4>
+    <p class="small">Wähle Bits und Startpositionen (delta) für bis zu vier Satelliten.
+       Das Summensignal wird chipweise aufaddiert — und der Decoder findet alles wieder.</p>
+    <div id="cdmaSenders"></div>
+    <div class="row">
+      <button id="cdmaBuild">Summensignal bilden &amp; decodieren</button>
+      <span class="small">Achtung: gleiche Satelliten mit gleichem delta können sich auslöschen.</span>
+    </div>
+    <canvas id="cdmaCanvas" width="1000" height="150"></canvas>
+    <div id="cdmaResult"></div>
+  </div>
+
+  <h3>Die Decode-Pipeline (alle drei Aufgaben drehen sich darum)</h3>
+  <table>
+    <tr><th>Schritt</th><th>Routine</th><th>Was passiert</th></tr>
+    <tr><td>1</td><td><code class="inline">loadSignal</code></td><td>1023 Chipwerte aus Textdatei einlesen</td></tr>
+    <tr><td>2</td><td><code class="inline">generateGoldCode</code></td><td>pro Satellit: zwei LFSRs erzeugen den 1023-Chip-Code</td></tr>
+    <tr><td>3</td><td><code class="inline">decode</code></td><td>zyklische Kreuzkorrelation über alle 1023 Verschiebungen, Peak-Erkennung per Z-Score</td></tr>
+    <tr><td>4</td><td><code class="inline">main</code></td><td>Ausgabe: Satellit, Bit, delta</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ -->
+<section class="card" id="lfsr">
+  <h2>LFSR &amp; Gold-Codes: Woher die Codes kommen</h2>
+
+  <h3>Linear rückgekoppeltes Schieberegister (LFSR)</h3>
+  <p>Ein 10-stufiges Schieberegister enthält 10 Bits (Start: alle 1). Pro Schritt werden
+     bestimmte Positionen („Taps“) per <b>XOR</b> verknüpft; das Ergebnis wandert als neues Bit
+     hinein, alle anderen Bits rücken eine Position weiter. Ein gut gewähltes Feedback-Polynom
+     erzeugt eine <b>maximale Sequenz</b>: 2¹⁰ − 1 = <b>1023</b> Chips, bevor sich das Muster wiederholt.</p>
+  <div class="formula">
+    G1-Feedback = Bit(3) ⊕ Bit(10) &nbsp;&nbsp;|&nbsp;&nbsp;
+    G2-Feedback = Bit(2) ⊕ Bit(3) ⊕ Bit(6) ⊕ Bit(8) ⊕ Bit(9) ⊕ Bit(10)
+  </div>
+
+  <h3>Gold-Code = G1 ⊕ G2 (mit satellitenspezifischen Abgriffen)</h3>
+  <p>Zwei LFSRs laufen parallel. Der Gold-Code-Chip ist das XOR aus dem G1-Ausgang (Position 10)
+     und <b>zwei frei wählbaren Positionen</b> von G2. Dieses Tap-Paar ist pro Satellit anders
+     (Tabelle in Abb. 9 des Skripts) und erzeugt so 24 verschiedene, fast orthogonale Codes:</p>
+  <div class="formula">
+    chip[k] = G1(10) ⊕ G2(tapA) ⊕ G2(tapB), &nbsp; gespeichert als: XOR = 1 → +1, XOR = 0 → −1
+  </div>
+
+  <div class="demo">
+    <h4>Live-Demo: LFSR Schritt für Schritt</h4>
+    <div class="row">
+      <label>Satellit:</label>
+      <select id="lfsrSat"></select>
+      <button id="lfsrStep">1 Schritt</button>
+      <button id="lfsrStep10" class="secondary">10 Schritte</button>
+      <button id="lfsrReset" class="secondary">Reset</button>
+      <span>Chip #<span id="lfsrCount" class="stat">0</span>, Ausgabe: <span id="lfsrChip" class="stat">–</span></span>
+    </div>
+    <p class="small">Register G1 (Position 1 links … 10 rechts). <span class="pill">orange</span> = Feedback-Taps,
+       <span class="pill">grün umrandet</span> = Zielposition des neuen Bits. Der Chip kommt aus Position 10 von G1
+       und den beiden orange markierten G2-Abgriffen.</p>
+    <div class="row"><label style="width:2.5rem">G1</label><div class="lfsr" id="lfsrG1"></div></div>
+    <div class="row"><label style="width:2.5rem">G2</label><div class="lfsr" id="lfsrG2"></div></div>
+    <canvas id="lfsrChips" width="1000" height="70"></canvas>
+    <p class="small">Erzeugte Chipfolge (+1 blau oben, −1 rot unten). „10 Schritte“ wiederholt klicken,
+       oder direkt den kompletten Code ansehen:</p>
+    <div class="row"><button id="lfsrAll" class="secondary">Alle 1023 Chips erzeugen</button></div>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section class="card" id="korrelation">
+  <h2>Kreuzkorrelation &amp; Peak-Erkennung</h2>
+
+  <h3>Zyklische Kreuzkorrelation</h3>
+  <p>Der Decoder kennt den Code jedes Satelliten, aber nicht, <b>wo</b> die Sequenz im
+     Summensignal beginnt (die Satelliten sind asynchron). Also wird der Code gegen
+     <b>jede</b> der 1023 möglichen Startpositionen <i>delta</i> verschoben und das
+     Skalarprodukt gebildet:</p>
+  <div class="formula">
+    Korr(delta) = Σ<sub>k=0…1022</sub> code[k] · signal[(delta + k) mod 1023]
+  </div>
+  <p>Das <b>Modulo</b> macht die Suche zyklisch: Läuft die Sequenz über das Signalende hinaus,
+     wird vorne weitergelesen („Anfangsstück hinten anhängen“). Passt die Verschiebung,
+     multipliziert sich jeder Chip mit sich selbst → alle 1023 Terme zeigen in dieselbe
+     Richtung → riesiger Peak. Passt sie nicht, mitteln sich die Terme weg (≈ 0).</p>
+
+  <h3>Vom Peak zum Ergebnis</h3>
+  <ul>
+    <li><b>Position</b> des betragsgrößten Peaks = <b>delta</b> (Start der Sequenz → Laufzeitinfo).</li>
+    <li><b>Vorzeichen</b>: positiver Peak = <b>Bit 1</b>, negativer Peak = <b>Bit 0</b> (invertierte Sequenz).</li>
+    <li><b>Echtheit</b>: Der Peak muss deutlich über dem Rauschen liegen — gemessen als Z-Score:</li>
+  </ul>
+  <div class="formula">
+    z = (|Peak| − Mittelwert) / Standardabweichung, &nbsp; Treffer nur wenn z ≥ 5
+  </div>
+  <p class="small">Mittelwert und Standardabweichung werden über alle 1023 Korrelationswerte
+     eines Satelliten berechnet. Die Nicht-Treffer liegen bei z ≈ 3–4, echte Satelliten bei z ≈ 13 —
+     die Schwelle 5 trennt sauber.</p>
+
+  <div class="demo">
+    <h4>Live-Demo: Korrelationsprofil des echten Signals erforschen</h4>
+    <div class="row">
+      <label>Satellit:</label>
+      <select id="corrSat"></select>
+      <button id="corrAll" class="secondary">Alle 24 decodieren</button>
+    </div>
+    <div class="row">
+      <label>delta:</label>
+      <input type="range" id="corrDelta" min="0" max="1022" value="0">
+      <span class="stat" id="corrDeltaVal">0</span>
+    </div>
+    <canvas id="corrCanvas" width="1000" height="260"></canvas>
+    <div class="row" id="corrStats"></div>
+    <div id="corrAllResult"></div>
+    <p class="small">Probiere Satellit 6 (Peak bei delta 21), 12 (negativer Peak bei 864 → Bit 0)
+       und 1 (nur Rauschen, z ≈ 3,2). Die gestrichelte Linie ist die 5σ-Schwelle.</p>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section class="card" id="aufgabe1">
+  <h2>Aufgabe 1: Der Decoder in C++</h2>
+  <p><span class="pill">Aufgabe1/main.cpp</span> Implementierung mit STL-Containern
+     (<code class="inline">std::array</code>, <code class="inline">std::vector</code>), wie gefordert.
+     Kernstück ist die Korrelationsschleife:</p>
+<pre>for (int delta = 0; delta &lt; CHIP_COUNT; ++delta) {
+    int correlationTotal = 0;
+    for (int chipIndex = 0; chipIndex &lt; CHIP_COUNT; ++chipIndex)
+        correlationTotal += satelliteCode[chipIndex] *
+                            sumSignal[(delta + chipIndex) % sumSignal.size()];
+    correlationProfile[delta] = correlationTotal;
+}</pre>
+  <p>24 Satelliten × 1023 deltas × 1023 Chips ≈ <b>25 Millionen</b> Durchläufe der innersten
+     Schleife — hier entscheidet sich die gesamte Laufzeit. Peak-Erkennung wie oben beschrieben
+     (<code class="inline">std::accumulate</code>, <code class="inline">std::max_element</code>, Z-Score ≥ 5).</p>
+
+  <h3>Ergebnis auf gps_sequence_7.txt</h3>
+  <table>
+    <tr><th>Satellit</th><th>Bit</th><th>delta</th><th>Peak</th><th>Z-Score</th></tr>
+    <tr><td>6</td><td>1</td><td class="num">21</td><td class="num">+958</td><td class="num">13.67</td></tr>
+    <tr><td>10</td><td>1</td><td class="num">91</td><td class="num">+958</td><td class="num">13.94</td></tr>
+    <tr><td>12</td><td>0</td><td class="num">864</td><td class="num">−962</td><td class="num">13.69</td></tr>
+    <tr><td>21</td><td>1</td><td class="num">189</td><td class="num">+830</td><td class="num">12.73</td></tr>
+  </table>
+  <p class="small">Die Peaks liegen bei ~960 statt 1023, weil die vier Sendesignale sich
+     gegenseitig als Rauschen stören (und einzelne Chips auslöschen). Satellite 12 sendet Bit 0,
+     deshalb ist sein Peak negativ.</p>
+
+  <h3>Bauen &amp; Ausführen</h3>
+<pre>cd Aufgabe1
+make          # g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic
+make run      # ./satellite_decoder gps_sequence_7.txt</pre>
+</section>
+
+<!-- ============================================================ -->
+<section class="card" id="aufgabe2">
+  <h2>Aufgabe 2: Optimierung &amp; Portierung nach C</h2>
+
+  <h3>Schritt 1a: Das Modulo-Problem</h3>
+  <p><code class="inline">(delta + k) % n</code> mit n = 1023 ist teuer: 1023 ist
+     <b>keine Zweierpotenz</b>, also kann der Compiler das Modulo nicht durch ein billiges
+     Bit-AND ersetzen (<code class="inline">x % 1024</code> ≡ <code class="inline">x &amp; 1023</code> —
+     ein Zyklus). Stattdessen bleibt eine echte <b>Integer-Division</b> (`divq`, ~20–40 Zyklen)
+     — und zwar <b>pro Chip</b>, also ~25 Millionen Mal.</p>
+
+  <h3>Die Lösung: Signal einmalig verdoppeln</h3>
+  <p>Statt jeden Zugriff umzuschlagen, wird das Signal beim Einlesen <b>einmal</b> verdoppelt
+     im Speicher abgelegt: <code class="inline">signal[n + i] = signal[i]</code>.
+     Kosten: O(n) = 1023 Kopien, einmal. Danach gilt:</p>
+  <div class="formula">
+    signal[(delta + k) mod 1023] &nbsp;≡&nbsp; signalDoppelt[delta + k] &nbsp; (für delta, k ∈ [0, 1022])
+  </div>
+  <p>Der Index läuft jetzt einfach linear von <i>delta</i> bis <i>delta</i> + 1022 durch den
+     verdoppelten Speicher — <b>null Divisionen</b>, und der Zugriff ist für den Compiler
+     ein simpler Pointer-Walk (Voraussetzung für SIMD-Vektorisierung!).</p>
+
+  <div class="demo">
+    <h4>Live-Demo: Zyklischer Zugriff — Modulo vs. verdoppeltes Signal</h4>
+    <div class="row">
+      <label>delta:</label>
+      <input type="range" id="wrapDelta" min="0" max="1022" value="900">
+      <span class="stat" id="wrapDeltaVal">900</span>
+    </div>
+    <canvas id="wrapCanvas" width="1000" height="240"></canvas>
+    <div id="wrapInfo" class="small"></div>
+    <p class="small">Oben: Original-Signal (1023 Chips), das Fenster (grün) bricht am Ende um —
+       jeder umbrechende Zugriff braucht eine Division. Unten: verdoppeltes Signal — dasselbe
+       Fenster ist ein durchgehender Block, Zugriff = Basisadresse + Index.</p>
+  </div>
+
+  <h3>Schritt 1b: Keine Rotation von Datenstrukturen</h3>
+  <p>Es wird <b>nichts umkopiert oder rotiert</b>: Weder der Code noch das Signal werden pro
+     Verschiebung bewegt. Nur der Startindex wandert
+     (<code class="inline">window = signal + delta</code>). Zusätzlich werden Mittelwert,
+     Streuung und Peak in <b>einem</b> Durchlauf bestimmt, über die Identität
+     Var(X) = E[X²] − E[X]².</p>
+
+  <h3>Schritt 2: Portierung C++ → C</h3>
+  <table>
+    <tr><th>C++ (Aufgabe 1)</th><th>C (Aufgabe 2)</th></tr>
+    <tr><td><code class="inline">std::array&lt;int, 1023&gt;</code></td><td>feste Arrays <code class="inline">int code[CHIP_COUNT]</code></td></tr>
+    <tr><td><code class="inline">std::vector</code> / <code class="inline">push_back</code></td><td><code class="inline">malloc</code> / <code class="inline">realloc</code> / <code class="inline">free</code></td></tr>
+    <tr><td><code class="inline">std::ifstream &gt;&gt; value</code></td><td><code class="inline">fopen</code> / <code class="inline">fscanf</code></td></tr>
+    <tr><td><code class="inline">std::cout</code> / <code class="inline">std::cerr</code></td><td><code class="inline">printf</code> / <code class="inline">fprintf(stderr, …)</code></td></tr>
+    <tr><td>Exceptions (<code class="inline">throw</code>/<code class="inline">catch</code>)</td><td>Fehlermeldung + Rückgabewert −1</td></tr>
+    <tr><td>Struct-Methoden, <code class="inline">namespace</code></td><td>freie <code class="inline">static</code>-Funktionen</td></tr>
+    <tr><td><code class="inline">std::sqrt</code> (&lt;cmath&gt;)</td><td><code class="inline">sqrt</code> (&lt;math.h&gt;, Linker-Flag <code class="inline">-lm</code>)</td></tr>
+  </table>
+
+  <h3>Exkurs: Was sind std::array und std::vector — und was wurde daraus in C?</h3>
+  <p>Aufgabe 1 verlangte ausdrücklich <b>STL-Container statt nativer C-Arrays</b>. Die beiden
+     verwendeten Container lösen unterschiedliche Probleme:</p>
+
+  <div class="grid2">
+    <div>
+      <p><b>std::array&lt;T, N&gt; — feste Größe, bekannt zur Compile-Zeit</b></p>
+      <ul>
+        <li>Ein <b>dünner Wrapper um ein natives Array</b>: enthält intern nichts als
+            <code class="inline">T daten[N]</code>. Keine Heap-Allokation, kein Pointer,
+            kein Overhead — liegt direkt im Objekt (hier: auf dem Stack).</li>
+        <li>Die Größe N ist ein <b>Template-Parameter</b>, also Teil des Typs:
+            <code class="inline">std::array&lt;int, 1023&gt;</code> kann nie wachsen oder schrumpfen.</li>
+        <li>Mehrwert gegenüber <code class="inline">int a[1023]</code>: kennt seine Größe
+            (<code class="inline">.size()</code>), ist kopierbar/zuweisbar, hat
+            Iteratoren für STL-Algorithmen und optional geprüften Zugriff
+            (<code class="inline">.at()</code> wirft bei Indexfehler).</li>
+        <li><b>Einsatz im Decoder:</b> Gold-Code (<code class="inline">satelliteCode</code>)
+            und Korrelationsprofil — beide immer exakt 1023 Elemente, Größe durch die
+            GPS-Spezifikation festgelegt.</li>
+      </ul>
+    </div>
+    <div>
+      <p><b>std::vector&lt;T&gt; — dynamische Größe, wächst zur Laufzeit</b></p>
+      <ul>
+        <li>Verwaltet einen <b>Heap-Puffer</b> über drei Pointer: Anfang, Ende der belegten
+            Elemente, Ende der reservierten Kapazität.</li>
+        <li><code class="inline">push_back</code> hängt an; ist die Kapazität voll, wird ein
+            größerer Puffer allokiert (typisch ×2), alles umkopiert, der alte freigegeben —
+            <b>amortisiert O(1)</b> pro Element.</li>
+        <li>Gibt den Speicher im Destruktor automatisch frei (<b>RAII</b>) — kein
+            <code class="inline">free</code> nötig, keine Leaks bei Exceptions.</li>
+        <li><b>Einsatz im Decoder:</b> das Summensignal (Dateilänge unbekannt, wird beim
+            Lesen Stück für Stück länger) und die Trefferliste
+            (<code class="inline">detections</code>, 0–24 Einträge).</li>
+      </ul>
+    </div>
+  </div>
+
+  <p><b>Die Übersetzung nach C</b> — C hat keine Container-Klassen, also wird das, was die
+     Container intern tun, von Hand gemacht:</p>
+  <div class="grid2">
+    <div>
+      <p class="small">C++ (Aufgabe 1):</p>
+<pre>std::array&lt;int, CHIP_COUNT&gt; satelliteCode
+    = generateGoldCode(satelliteId);
+// Zugriff: satelliteCode[k]
+// .size() ist constexpr 1023
+
+std::vector&lt;int&gt; chipValues;
+while (inputFile &gt;&gt; value)
+    chipValues.push_back(value);
+// Speicher kommt/geht automatisch</pre>
+    </div>
+    <div>
+      <p class="small">C (Aufgabe 2):</p>
+<pre>int code[CHIP_COUNT];
+generate_gold_code(satelliteId, code);
+/* Zugriff: code[k] — identisch!
+   Größe = Makro CHIP_COUNT */
+
+int *values = malloc(cap * sizeof *values);
+while (fscanf(input, "%d", &amp;value) == 1) {
+    if (count == cap) {          /* voll? */
+        cap *= 2;                /* ×2 wachsen */
+        values = realloc(values,
+                         cap * sizeof *values);
+    }
+    values[count++] = value;
+}
+/* ... free(values) am Ende von Hand */</pre>
+    </div>
+  </div>
+
+  <table>
+    <tr><th>Was der Container macht</th><th>std::array → C</th><th>std::vector → C</th></tr>
+    <tr><td>Speicher bereitstellen</td><td>Stack-Array <code class="inline">int code[1023]</code> (automatisch)</td>
+        <td><code class="inline">malloc</code> (von Hand)</td></tr>
+    <tr><td>Wachsen</td><td>nicht möglich / nicht nötig</td>
+        <td><code class="inline">realloc</code> mit Kapazitätsverdopplung — genau die Strategie, die <code class="inline">push_back</code> intern fährt</td></tr>
+    <tr><td>Größe wissen</td><td>Makro <code class="inline">CHIP_COUNT</code> (Compile-Zeit)</td>
+        <td>Separater Zähler <code class="inline">count</code> (Laufzeit) — der Vektor speichert ihn intern als Pointer-Differenz</td></tr>
+    <tr><td>Aufräumen</td><td>automatisch (Stack)</td><td><code class="inline">free</code> von Hand — das übernimmt sonst der Destruktor</td></tr>
+    <tr><td>Fehler bei vollem Speicher</td><td>—</td><td><code class="inline">realloc</code> liefert <code class="inline">NULL</code> → selbst prüfen (der Vektor würde <code class="inline">std::bad_alloc</code> werfen)</td></tr>
+  </table>
+
+  <div class="note"><b>Laufzeit-Pointe (Verbindung zu Aufgabe 3):</b> Bei <code class="inline">-O2</code>
+     sind <code class="inline">std::array</code>-Zugriffe und native C-Array-Zugriffe im Assembler
+     <b>identisch</b> — der Wrapper wird komplett weg-inlined. Der Container selbst kostet also
+     nichts. Teuer waren nur die <i>Laufzeit</i>-Größe des Vektors:
+     <code class="inline">% sumSignal.size()</code> liest einen Speicherwert, den der Compiler
+     nicht als Konstante kennt → Modulo bleibt eine echte Division (bei <code class="inline">-O0</code>
+     kommen sogar echte <code class="inline">operator[]</code>-Aufrufe dazu). Die C-Version mit
+     verdoppeltem Signal umgeht das Problem an der Wurzel.</div>
+
+  <div class="note"><b>Ergebnis bleibt bitgenau identisch</b> — geprüft per <code>diff</code> der
+     Ausgaben. Die Optimierung ändert nur das <i>Wie</i>, nicht das <i>Was</i>.</div>
+</section>
+
+<!-- ============================================================ -->
+<section class="card" id="aufgabe3">
+  <h2>Aufgabe 3: Laufzeitmessung &amp; Assembler-Analyse</h2>
+
+  <h3>Schritt 2: Zeitmessung im Programm</h3>
+  <p>Beide Decoder messen die relevanten Routinen selbst und schreiben die Zeiten auf
+     <code class="inline">stderr</code> (die Ergebnisausgabe auf stdout bleibt unverändert):</p>
+  <div class="grid2">
+    <div>
+      <p><b>C++</b> — <code class="inline">std::chrono</code>:</p>
+<pre>auto t0 = std::chrono::steady_clock::now();
+auto dets = decode(sumSignal);
+auto t1 = std::chrono::steady_clock::now();
+std::cerr &lt;&lt; std::chrono::duration&lt;double,
+    std::milli&gt;(t1 - t0).count() &lt;&lt; " ms\n";</pre>
+    </div>
+    <div>
+      <p><b>C</b> — <code class="inline">time.h</code> (POSIX):</p>
+<pre>#define _POSIX_C_SOURCE 199309L
+#include &lt;time.h&gt;
+struct timespec ts;
+clock_gettime(CLOCK_MONOTONIC, &amp;ts);
+// ms = ts.tv_sec*1000.0 + ts.tv_nsec/1e6</pre>
+    </div>
+  </div>
+  <p class="small">Wichtig: <b>monotone</b> Uhren verwenden (steady_clock / CLOCK_MONOTONIC) —
+     Wall-Clock-Zeit kann durch NTP-Korrekturen springen. Das Makro vor den Includes ist nötig,
+     weil striktes <code class="inline">-std=c11</code> POSIX-Deklarationen sonst ausblendet.
+     Gemessen wird <code class="inline">decode</code> (~99 % der Laufzeit); das Einlesen ist I/O-gebunden.</p>
+
+  <h3>Messergebnisse (-O0 … -O3)</h3>
+  <p><code class="inline">Aufgabe3/bench.sh</code> kompiliert beide Decoder mit jeder Stufe,
+     läuft 5-mal und nimmt das Minimum (robust gegen Scheduler-Rauschen).
+     Gemessen auf Intel i5-12500H, GCC 16.2:</p>
+
+  <div class="demo">
+    <h4>Interaktives Diagramm: decode-Laufzeit je Optimierungsstufe</h4>
+    <div class="row">
+      <label><input type="checkbox" id="benchLog"> Logarithmische Skala</label>
+      <span class="small">Balken anklicken für Details</span>
+    </div>
+    <canvas id="benchCanvas" width="1000" height="330"></canvas>
+    <div id="benchInfo" class="small"></div>
+  </div>
+
+  <table id="benchTable">
+    <tr><th>Stufe</th><th class="num">C++ decode (ms)</th><th class="num">C decode (ms)</th><th class="num">Speedup</th><th>Was der Compiler tut</th></tr>
+    <tr><td>-O0</td><td class="num">272.3</td><td class="num">160.6</td><td class="num">1.6×</td>
+        <td>keine Optimierung; C++ ruft pro Chip <code class="inline">operator[]</code>/<code class="inline">size()</code> auf</td></tr>
+    <tr><td>-O1</td><td class="num">102.7</td><td class="num">26.6</td><td class="num">3.8×</td>
+        <td>Inlining der STL-Zugriffe; C: Register statt Speicher</td></tr>
+    <tr><td>-O2</td><td class="num">103.9</td><td class="num">14.0</td><td class="num">7.4×</td>
+        <td>C: SSE2-Vektorisierung (4 Chips/Iteration); C++: <b>divl bleibt</b></td></tr>
+    <tr><td>-O3</td><td class="num">100.3</td><td class="num">14.7</td><td class="num">6.8×</td>
+        <td>aggressivere Schleifen-Transformationen; C++: <b>divl bleibt trotzdem</b></td></tr>
+  </table>
+  <p class="small">Die C++-Version wurde nachträglich leicht optimiert: 32-bit-Modulo
+     (<code class="inline">divl</code> statt 64-bit <code class="inline">divq</code>, ~10–20 % billiger)
+     und Statistik in einem Durchlauf. Vorher: ~113 ms bei -O1…-O3. Der Kernbefund bleibt —
+     die Division pro Chip verschwindet mit keiner Compiler-Stufe.</p>
+  <p class="small">Hybrid-CPU: Absolutwerte schwanken je nach P-/E-Core-Zuordnung; die
+     Größenverhältnisse sind reproduzierbar. Für stabile Messungen:
+     <code class="inline">taskset -c 0 ./bench.sh</code>.</p>
+
+  <h3>Schritt 1: Warum bleibt C++ hängen? Die Assembler-Ebene</h3>
+  <p>Analyse mit <code class="inline">-S</code> bzw. <a href="https://godbolt.org/">godbolt.org</a>
+     (Compiler Explorer: Quellcode einfügen, „x86-64 gcc“, Flags -O2). Die innerste Schleife:</p>
+  <div class="grid2">
+    <div>
+      <p><b>C++ bei -O2 (auch -O1/-O3):</b></p>
+<pre>.L8:
+  movl %esi, %eax
+  xorl %edx, %edx
+  addl $1, %esi
+  <b style="color:#ff8a80">divl %ebx</b>  ; (delta+k) % Laenge
+  movl (%r10,%rdx,4), %eax
+  imull -4(%rcx), %eax   ; * code[k]
+  addl %eax, %edi
+  cmpq %r15, %rcx
+  jne  .L8</pre>
+      <p class="small"><b>Eine Hardware-Division pro Chip.</b> Die Signallänge ist ein
+         Laufzeitwert, 1023 keine Zweierpotenz → keine Ersetzung durch AND möglich.
+         Ursprünglich 64-bit <code>divq</code> (~113 ms); mit 32-bit-<code>unsigned</code>
+         wird daraus das billigere <code>divl</code> (~100 ms) — entfernt wird sie nie.
+         Die datenabhängige Adresse (%rdx = Rest) verhindert SIMD. Skalar: 1 Chip/Iteration.</p>
+    </div>
+    <div>
+      <p><b>C bei -O2 (vektorisiert, SSE2):</b></p>
+<pre>.L4:
+  movdqu (%rcx,%rdx), %xmm0 ; 4 Chips
+  movd   (%rax,%rdx), %xmm6 ; code[k]
+  addq   $4, %rdx           ; k += 4 !
+  pshufd $0, %xmm6, %xmm2   ; broadcast
+  <b style="color:#a5d6a7">pmuludq</b> %xmm2, %xmm1     ; Produkte
+  <b style="color:#a5d6a7">pmuludq</b> %xmm2, %xmm0
+  punpckldq %xmm0, %xmm1
+  <b style="color:#a5d6a7">paddd</b>  %xmm1, %xmm3     ; Akkumulator
+  cmpq   $4092, %rdx
+  jne    .L4</pre>
+      <p class="small"><b>Null Integer-Divisionen im ganzen Decoder.</b> Linearer
+         Pointer-Walk → der Compiler vektorisiert: 4 Chips pro Iteration,
+         Multiply-Accumulate in SIMD-Registern.</p>
+    </div>
+  </div>
+
+  <h3>Fazit</h3>
+  <ul>
+    <li><b>C++ profitiert nur von -O0 → -O1</b> (Inlining). Danach limitiert die <code class="inline">divq</code>
+        in der innersten Schleife — keine Compiler-Stufe kann das reparieren.</li>
+    <li><b>C profitiert von jeder Stufe</b>, weil die Schleife ohne Modulo ein reiner,
+        vektorisierbarer Multiply-Accumulate ist.</li>
+    <li>Der größte Hebel ist die <b>algorithmische</b> Änderung (verdoppeltes Signal),
+        nicht die Sprache: Sie entfernt 25 Mio. Divisionen und ermöglicht erst SIMD → ~10×.</li>
+  </ul>
+</section>
+
+<footer>Labor Embedded-Software · Hochschule Karlsruhe · Versuche 1–3 ·
+  Alle Live-Demos rechnen im Browser mit dem echten 1023-Chip-Signal.</footer>
+</main>
+
+<script src="signal.js"></script>
+<script>
+"use strict";
+/* ================= Gemeinsame Decoder-Logik (Spiegel von main.c) ================= */
+const N = 1023;
+const TAPS = [[2,6],[3,7],[4,8],[5,9],[1,9],[2,10],[1,8],[2,9],[3,10],[2,3],[3,4],[5,6],
+              [6,7],[7,8],[8,9],[9,10],[1,4],[2,5],[3,6],[4,7],[5,8],[6,9],[1,3],[4,6]];
+
+function goldCode(sat) {                       // sat: 1..24
+  const [a, b] = TAPS[sat - 1];
+  let g1 = 0x3FF, g2 = 0x3FF;
+  const code = new Int8Array(N);
+  const bit = (s, p) => (s >> (p - 1)) & 1;
+  for (let k = 0; k < N; k++) {
+    code[k] = (bit(g1,10) ^ bit(g2,a) ^ bit(g2,b)) ? 1 : -1;
+    g1 = ((g1 << 1) & 0x3FF) | (bit(g1,3) ^ bit(g1,10));
+    g2 = ((g2 << 1) & 0x3FF) | (bit(g2,2) ^ bit(g2,3) ^ bit(g2,6) ^ bit(g2,8) ^ bit(g2,9) ^ bit(g2,10));
+  }
+  return code;
+}
+const CODES = Array.from({length: 24}, (_, i) => goldCode(i + 1));
+
+function correlate(signal, code) {             // signal: normal oder verdoppelt
+  const prof = new Int32Array(N);
+  for (let d = 0; d < N; d++) {
+    let t = 0;
+    for (let k = 0; k < N; k++) t += code[k] * signal[d + k];
+    prof[d] = t;
+  }
+  return prof;
+}
+function stats(prof) {
+  let sum = 0, sq = 0, bestD = 0, bestAbs = 0;
+  for (let d = 0; d < N; d++) {
+    const v = prof[d]; sum += v; sq += v * v;
+    if (Math.abs(v) > bestAbs) { bestAbs = Math.abs(v); bestD = d; }
+  }
+  const mean = sum / N;
+  const sd = Math.sqrt(Math.max(0, sq / N - mean * mean));
+  const z = sd > 0 ? (bestAbs - mean) / sd : 0;
+  return { mean, sd, z, bestD, peak: prof[bestD] };
+}
+function decodeAll(signal1023) {
+  const dbl = new Int32Array(2 * N);
+  dbl.set(signal1023); dbl.set(signal1023, N);
+  const hits = [];
+  for (let s = 1; s <= 24; s++) {
+    const st = stats(correlate(dbl, CODES[s - 1]));
+    if (st.z >= 5) hits.push({ sat: s, bit: st.peak > 0 ? 1 : 0, delta: st.bestD, z: st.z });
+  }
+  return hits;
+}
+const dblSignal = new Int32Array(2 * N);
+dblSignal.set(SIGNAL); dblSignal.set(SIGNAL, N);
+
+/* ================= Canvas-Helfer ================= */
+function chipStrip(ctx, x, y, w, h, chips, maxAbs) {
+  const n = chips.length, cw = w / n, mid = y + h / 2;
+  ctx.strokeStyle = "#cbd5e1"; ctx.beginPath();
+  ctx.moveTo(x, mid); ctx.lineTo(x + w, mid); ctx.stroke();
+  for (let i = 0; i < n; i++) {
+    const v = chips[i] / maxAbs;
+    ctx.fillStyle = v >= 0 ? "#0b6bcb" : "#dc2626";
+    const bh = Math.abs(v) * (h / 2 - 2);
+    ctx.fillRect(x + i * cw, v >= 0 ? mid - bh : mid, Math.max(cw - (cw > 3 ? 1 : 0), .8), bh || 1);
+  }
+}
+function satSelect(el, def) {
+  for (let s = 1; s <= 24; s++) {
+    const o = document.createElement("option");
+    o.value = s; o.textContent = "Satellit " + s + " (Taps " + TAPS[s-1].join(", ") + ")";
+    el.appendChild(o);
+  }
+  el.value = def;
+}
+
+/* ================= Demo 1: CDMA-Sender ================= */
+const sendersDiv = document.getElementById("cdmaSenders");
+const senderCfg = [ {sat:6, bit:1, delta:21}, {sat:10, bit:1, delta:91},
+                    {sat:12, bit:0, delta:864}, {sat:21, bit:1, delta:189} ];
+senderCfg.forEach((cfg, i) => {
+  const row = document.createElement("div"); row.className = "row";
+  row.innerHTML =
+    `<label><input type="checkbox" id="sndOn${i}" checked> Sender ${i+1}</label>
+     <select id="sndSat${i}"></select>
+     <label>Bit: <select id="sndBit${i}"><option>1</option><option>0</option></select></label>
+     <label>delta: <input type="number" id="sndDelta${i}" min="0" max="1022" style="width:5.5rem"></label>`;
+  sendersDiv.appendChild(row);
+  const sel = row.querySelector(`#sndSat${i}`); satSelect(sel, cfg.sat);
+  row.querySelector(`#sndBit${i}`).value = cfg.bit;
+  row.querySelector(`#sndDelta${i}`).value = cfg.delta;
+});
+document.getElementById("cdmaBuild").addEventListener("click", () => {
+  const sum = new Int32Array(N);
+  let active = 0;
+  senderCfg.forEach((_, i) => {
+    if (!document.getElementById(`sndOn${i}`).checked) return;
+    active++;
+    const sat = +document.getElementById(`sndSat${i}`).value;
+    const sign = document.getElementById(`sndBit${i}`).value === "1" ? 1 : -1;
+    const d = Math.min(1022, Math.max(0, +document.getElementById(`sndDelta${i}`).value || 0));
+    const code = CODES[sat - 1];
+    for (let k = 0; k < N; k++) sum[(d + k) % N] += sign * code[k];
+  });
+  const ctx = document.getElementById("cdmaCanvas").getContext("2d");
+  ctx.clearRect(0, 0, 1000, 150);
+  ctx.fillStyle = "#5b6774"; ctx.font = "13px sans-serif";
+  ctx.fillText(`Summensignal (erste 200 von 1023 Chips), ${active} Sender, Werte −${active}…+${active}`, 8, 16);
+  chipStrip(ctx, 8, 24, 984, 118, sum.slice(0, 200), Math.max(active, 1));
+  const hits = decodeAll(sum);
+  const res = document.getElementById("cdmaResult");
+  if (!active) { res.innerHTML = "<p class='miss'>Keine Sender aktiv → kein Satellit erkannt.</p>"; return; }
+  res.innerHTML = "<table><tr><th>Satellit</th><th>Bit</th><th>delta</th><th>Z-Score</th></tr>" +
+    hits.map(h => `<tr><td>${h.sat}</td><td>${h.bit}</td><td class="num">${h.delta}</td><td class="num">${h.z.toFixed(2)}</td></tr>`).join("") +
+    "</table><p class='small'>Der Decoder hat " + hits.length + " von " + active +
+    " Sendern gefunden — allein aus dem Summensignal, ohne die Einstellungen zu kennen.</p>";
+});
+
+/* ================= Demo 2: LFSR ================= */
+const lfsrSatEl = document.getElementById("lfsrSat"); satSelect(lfsrSatEl, 6);
+let lG1, lG2, lChips;
+const bit = (s, p) => (s >> (p - 1)) & 1;
+function lfsrReset() { lG1 = 0x3FF; lG2 = 0x3FF; lChips = []; lfsrDraw(); }
+function lfsrStep() {
+  const [a, b] = TAPS[+lfsrSatEl.value - 1];
+  if (lChips.length >= N) return;
+  lChips.push((bit(lG1,10) ^ bit(lG2,a) ^ bit(lG2,b)) ? 1 : -1);
+  lG1 = ((lG1 << 1) & 0x3FF) | (bit(lG1,3) ^ bit(lG1,10));
+  lG2 = ((lG2 << 1) & 0x3FF) | (bit(lG2,2) ^ bit(lG2,3) ^ bit(lG2,6) ^ bit(lG2,8) ^ bit(lG2,9) ^ bit(lG2,10));
+}
+function lfsrDraw() {
+  const [a, b] = TAPS[+lfsrSatEl.value - 1];
+  const render = (elId, state, taps, fb) => {
+    const el = document.getElementById(elId); el.innerHTML = "";
+    for (let p = 1; p <= 10; p++) {
+      const c = document.createElement("div");
+      c.className = "cell" + (bit(state, p) ? " one" : "") +
+                    (taps.includes(p) ? " tap" : "") + (fb.includes(p) ? " fb" : "");
+      c.textContent = bit(state, p); c.title = "Position " + p;
+      el.appendChild(c);
+    }
+  };
+  render("lfsrG1", lG1, [3, 10], [1]);
+  render("lfsrG2", lG2, [2, 3, 6, 8, 9, 10, a, b], [1]);
+  document.getElementById("lfsrCount").textContent = lChips.length;
+  document.getElementById("lfsrChip").textContent =
+    lChips.length ? (lChips[lChips.length - 1] > 0 ? "+1" : "−1") : "–";
+  const ctx = document.getElementById("lfsrChips").getContext("2d");
+  ctx.clearRect(0, 0, 1000, 70);
+  if (lChips.length) chipStrip(ctx, 8, 5, 984, 60, lChips, 1);
+}
+document.getElementById("lfsrStep").addEventListener("click", () => { lfsrStep(); lfsrDraw(); });
+document.getElementById("lfsrStep10").addEventListener("click", () => { for (let i=0;i<10;i++) lfsrStep(); lfsrDraw(); });
+document.getElementById("lfsrReset").addEventListener("click", lfsrReset);
+document.getElementById("lfsrAll").addEventListener("click", () => { lfsrReset(); while (lChips.length < N) lfsrStep(); lfsrDraw(); });
+lfsrSatEl.addEventListener("change", lfsrReset);
+lfsrReset();
+
+/* ================= Demo 3: Korrelations-Explorer ================= */
+const corrSatEl = document.getElementById("corrSat"); satSelect(corrSatEl, 6);
+const corrDeltaEl = document.getElementById("corrDelta");
+let corrProf = null, corrStat = null;
+function corrRecompute() {
+  corrProf = correlate(dblSignal, CODES[+corrSatEl.value - 1]);
+  corrStat = stats(corrProf);
+  corrDraw();
+}
+function corrDraw() {
+  const d = +corrDeltaEl.value;
+  document.getElementById("corrDeltaVal").textContent = d;
+  const cv = document.getElementById("corrCanvas"), ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height, padL = 55, padB = 28, padT = 14;
+  ctx.clearRect(0, 0, W, H);
+  const lim = 1100;
+  const yOf = v => padT + (H - padT - padB) * (1 - (v + lim) / (2 * lim));
+  // Achsen + 5σ-Schwellen
+  ctx.strokeStyle = "#cbd5e1"; ctx.fillStyle = "#5b6774"; ctx.font = "12px sans-serif";
+  [-1000, -500, 0, 500, 1000].forEach(v => {
+    ctx.beginPath(); ctx.moveTo(padL, yOf(v)); ctx.lineTo(W - 8, yOf(v)); ctx.stroke();
+    ctx.fillText(String(v), 8, yOf(v) + 4);
+  });
+  const thr = corrStat.mean + 5 * corrStat.sd;
+  ctx.setLineDash([6, 4]); ctx.strokeStyle = "#c2410c";
+  [thr, -thr].forEach(v => { ctx.beginPath(); ctx.moveTo(padL, yOf(v)); ctx.lineTo(W - 8, yOf(v)); ctx.stroke(); });
+  ctx.setLineDash([]);
+  ctx.fillText("+5σ / −5σ", W - 78, yOf(thr) - 5);
+  // Profil
+  const xOf = i => padL + (W - padL - 8) * i / (N - 1);
+  ctx.strokeStyle = "#0b6bcb"; ctx.lineWidth = 1; ctx.beginPath();
+  for (let i = 0; i < N; i++) { const x = xOf(i), y = yOf(corrProf[i]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+  ctx.stroke();
+  // Peak-Marker
+  ctx.fillStyle = "#0a8f5b";
+  ctx.beginPath(); ctx.arc(xOf(corrStat.bestD), yOf(corrStat.peak), 5, 0, 7); ctx.fill();
+  ctx.fillText("Peak (delta " + corrStat.bestD + ")", Math.min(xOf(corrStat.bestD) + 8, W - 150), yOf(corrStat.peak) - 8);
+  // Slider-Marker
+  ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(xOf(d), padT); ctx.lineTo(xOf(d), H - padB); ctx.stroke();
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#5b6774";
+  ctx.fillText("delta →", W / 2 - 20, H - 8);
+  // Werte
+  const v = corrProf[d];
+  const isPeak = d === corrStat.bestD;
+  const hit = corrStat.z >= 5;
+  document.getElementById("corrStats").innerHTML =
+    `<span>Korr(${d}) = <span class="stat">${v}</span></span>
+     <span>Mittelwert = <span class="stat">${corrStat.mean.toFixed(2)}</span></span>
+     <span>StdDev = <span class="stat">${corrStat.sd.toFixed(2)}</span></span>
+     <span>Peak = <span class="stat">${corrStat.peak}</span> @ delta ${corrStat.bestD}</span>
+     <span>Z-Score = <span class="stat">${corrStat.z.toFixed(2)}</span></span>
+     <span class="${hit ? "hit" : "miss"}">${hit
+        ? "TREFFER: Satellit " + corrSatEl.value + " sendet Bit " + (corrStat.peak > 0 ? 1 : 0)
+        : "kein Treffer (z < 5)"}${isPeak ? " — Slider steht auf dem Peak" : ""}</span>`;
+}
+corrSatEl.addEventListener("change", corrRecompute);
+corrDeltaEl.addEventListener("input", corrDraw);
+document.getElementById("corrAll").addEventListener("click", () => {
+  const hits = decodeAll(SIGNAL);
+  document.getElementById("corrAllResult").innerHTML =
+    "<table><tr><th>Satellit</th><th>Bit</th><th>delta</th><th>Z-Score</th></tr>" +
+    hits.map(h => `<tr><td>${h.sat}</td><td>${h.bit}</td><td class="num">${h.delta}</td><td class="num">${h.z.toFixed(2)}</td></tr>`).join("") +
+    "</table><p class='small'>Identisch zur Ausgabe von ./satellite_decoder gps_sequence_7.txt (C++ und C).</p>";
+});
+corrRecompute();
+
+/* ================= Demo 4: Modulo vs. verdoppeltes Signal ================= */
+const wrapDeltaEl = document.getElementById("wrapDelta");
+function wrapDraw() {
+  const d = +wrapDeltaEl.value;
+  document.getElementById("wrapDeltaVal").textContent = d;
+  const ctx = document.getElementById("wrapCanvas").getContext("2d");
+  const W = 1000, padL = 10, plotW = W - 2 * padL;
+  ctx.clearRect(0, 0, W, 240);
+  ctx.font = "13px sans-serif";
+  // Original: zwei Balken (Fenster bricht um)
+  ctx.fillStyle = "#5b6774";
+  ctx.fillText("Original (1023 Chips): Fenster = [(delta+k) mod 1023] → Umbruch + Division pro Zugriff", padL, 16);
+  const y1 = 26, h1 = 60;
+  ctx.fillStyle = "#e2e8f0"; ctx.fillRect(padL, y1, plotW, h1);
+  const xOf = i => padL + plotW * i / N;
+  ctx.fillStyle = "rgba(10,143,91,.45)";
+  // Fenster geht bis d+1022: Teil 1 = d..1022, Teil 2 (Umbruch) = 0..d-1
+  ctx.fillRect(xOf(d), y1, xOf(N) - xOf(d), h1);
+  if (d > 0) ctx.fillRect(xOf(0), y1, plotW * d / N, h1);
+  ctx.strokeStyle = "#c2410c"; ctx.setLineDash([5, 3]);
+  ctx.beginPath(); ctx.moveTo(xOf(N) - 1, y1 - 4); ctx.lineTo(xOf(N) - 1, y1 + h1 + 4); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#c2410c"; ctx.fillText("Signalende → Modulo-Umbruch", xOf(N) - 170, y1 + h1 + 16);
+  // Verdoppelt: ein durchgehender Block
+  ctx.fillStyle = "#5b6774";
+  ctx.fillText("Verdoppelt (2046 Chips): Fenster = [delta+k] → ein zusammenhängender Block, 0 Divisionen", padL, 128);
+  const y2 = 138, h2 = 60;
+  const xOf2 = i => padL + plotW * i / (2 * N);
+  ctx.fillStyle = "#e2e8f0"; ctx.fillRect(padL, y2, plotW, h2);
+  ctx.fillStyle = "#cbd5e1"; ctx.fillRect(xOf2(N), y2, plotW / 2, h2); // Kopie leicht abdunkeln
+  ctx.fillStyle = "rgba(10,143,91,.45)";
+  ctx.fillRect(xOf2(d), y2, plotW * N / (2 * N), h2);
+  ctx.strokeStyle = "#94a3b8";
+  ctx.beginPath(); ctx.moveTo(xOf2(N), y2 - 4); ctx.lineTo(xOf2(N), y2 + h2 + 4); ctx.stroke();
+  ctx.fillStyle = "#5b6774";
+  ctx.fillText("Original", padL + 4, y2 + h2 + 16);
+  ctx.fillText("Kopie (signal[n+i] = signal[i])", xOf2(N) + 4, y2 + h2 + 16);
+  const wraps = d > 0 ? N - d : 0;
+  document.getElementById("wrapInfo").innerHTML =
+    `delta = <b>${d}</b>: Das Fenster endet bei Index ${d + N - 1}. ` +
+    (d > 0
+      ? `Im Original brechen <b>${d}</b> Zugriffe dieses Fensters ums Signalende um. ` +
+        `Im verdoppelten Signal liest das Fenster einfach bis in die Kopie hinein.`
+      : `Bei delta = 0 passt das Fenster exakt — der Umbruch passiert erst ab delta ≥ 1.`) +
+    ` Über alle 1023 deltas: <b>522 753 umgebrochene Zugriffe pro Satellit</b>, ` +
+    `≈ <b>12,5 Mio. insgesamt</b> — und der Compiler führt die Division bei <i>allen</i> ` +
+    `≈ 25 Mio. Zugriffen aus (im C-Code: 0).`;
+}
+wrapDeltaEl.addEventListener("input", wrapDraw);
+wrapDraw();
+
+/* ================= Demo 5: Benchmark-Diagramm ================= */
+const BENCH = [
+  { opt: "-O0", cpp: 272.3, c: 160.6 },
+  { opt: "-O1", cpp: 102.7, c: 26.6 },
+  { opt: "-O2", cpp: 103.9, c: 14.0 },
+  { opt: "-O3", cpp: 100.3, c: 14.7 },
+];
+let benchBars = [];
+function benchDraw() {
+  const log = document.getElementById("benchLog").checked;
+  const cv = document.getElementById("benchCanvas"), ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height, padL = 60, padB = 34, padT = 20;
+  ctx.clearRect(0, 0, W, H);
+  const maxV = 300;
+  const yOf = v => {
+    const t = log ? Math.log10(Math.max(v, 1)) / Math.log10(maxV) : v / maxV;
+    return padT + (H - padT - padB) * (1 - t);
+  };
+  ctx.font = "12px sans-serif"; ctx.strokeStyle = "#cbd5e1"; ctx.fillStyle = "#5b6774";
+  const ticks = log ? [1, 3, 10, 30, 100, 300] : [0, 50, 100, 150, 200, 250, 300];
+  ticks.forEach(v => {
+    ctx.beginPath(); ctx.moveTo(padL, yOf(v)); ctx.lineTo(W - 10, yOf(v)); ctx.stroke();
+    ctx.fillText(v + " ms", 8, yOf(v) + 4);
+  });
+  benchBars = [];
+  const groupW = (W - padL - 20) / BENCH.length, barW = groupW * 0.26;
+  BENCH.forEach((row, i) => {
+    const gx = padL + i * groupW + groupW * 0.16;
+    [["cpp", "#0b6bcb", "C++ (Aufgabe 1)"], ["c", "#0a8f5b", "C (Aufgabe 2)"]].forEach(([key, col, name], j) => {
+      const v = row[key], x = gx + j * (barW + 8), y = yOf(v);
+      ctx.fillStyle = col;
+      ctx.fillRect(x, y, barW, H - padB - y);
+      ctx.fillStyle = "#1c2430";
+      ctx.fillText(v.toFixed(1), x, y - 5);
+      benchBars.push({ x, y, w: barW, h: H - padB - y, row, key, name, v });
+    });
+    ctx.fillStyle = "#1c2430"; ctx.font = "bold 13px sans-serif";
+    ctx.fillText(row.opt, gx + barW - 4, H - 12);
+    ctx.font = "12px sans-serif";
+  });
+  // Legende
+  ctx.fillStyle = "#0b6bcb"; ctx.fillRect(W - 260, 8, 12, 12);
+  ctx.fillStyle = "#1c2430"; ctx.fillText("C++ (Aufgabe 1, mit Modulo)", W - 244, 18);
+  ctx.fillStyle = "#0a8f5b"; ctx.fillRect(W - 260, 26, 12, 12);
+  ctx.fillStyle = "#1c2430"; ctx.fillText("C (Aufgabe 2, optimiert)", W - 244, 36);
+}
+document.getElementById("benchLog").addEventListener("change", benchDraw);
+document.getElementById("benchCanvas").addEventListener("click", ev => {
+  const cv = ev.target, r = cv.getBoundingClientRect();
+  const x = (ev.clientX - r.left) * cv.width / r.width;
+  const y = (ev.clientY - r.top) * cv.height / r.height;
+  const b = benchBars.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+  const info = document.getElementById("benchInfo");
+  if (!b) { info.textContent = ""; return; }
+  const other = b.key === "cpp" ? b.row.c : b.row.cpp;
+  info.innerHTML = `<b>${b.name}, ${b.row.opt}:</b> ${b.v.toFixed(1)} ms · ` +
+    `Speedup gegenüber der anderen Variante: ${(b.key === "cpp" ? other / b.v : b.v / other).toFixed(1)}× · ` +
+    (b.key === "cpp"
+      ? "Die Modulo-Division (divl) in der innersten Schleife limitiert — auch -O3 hilft nicht."
+      : "Ohne Modulo: SIMD-vektorisiert (4 Chips pro Iteration), keine einzige Integer-Division.");
+});
+benchDraw();
+</script>
+</body>
+</html>
