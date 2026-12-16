@@ -12,13 +12,12 @@
 //   3. Signal mit jedem Gold-Code kreuzkorrelieren und Peaks erkennen (decode)
 //   4. Ergebnis zeilenweise ausgeben              (main)
 
-#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
-#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -138,6 +137,12 @@ namespace
     std::vector<Detection> decode(const std::vector<int> &sumSignal)
     {
         std::vector<Detection> detections;
+        detections.reserve(SATELLITE_MAX); // maximal 24 Treffer, kein Realloc
+
+        // 32-bit-Modulo statt 64-bit: size() liefert size_t (64 bit), die
+        // Division divq ist aber deutlich teurer als die 32-bit-Variante divl.
+        // Die Signallaenge passt sicher in unsigned (Datei hat ~1023 Werte).
+        const unsigned signalLength = static_cast<unsigned>(sumSignal.size());
 
         for (int satelliteId = 1; satelliteId <= SATELLITE_MAX; ++satelliteId)
         {
@@ -152,47 +157,42 @@ namespace
                 int correlationTotal = 0;
                 for (int chipIndex = 0; chipIndex < CHIP_COUNT; ++chipIndex)
                     correlationTotal += satelliteCode[chipIndex] *
-                                        sumSignal[(delta + chipIndex) % sumSignal.size()];
+                                        sumSignal[(static_cast<unsigned>(delta) +
+                                                   static_cast<unsigned>(chipIndex)) % signalLength];
                 correlationProfile[delta] = correlationTotal;
             }
 
-            // Mittelwert und Standardabweichung der Korrelationsreihe (= Rauschen).
-            const double correlationMean =
-                std::accumulate(correlationProfile.begin(), correlationProfile.end(), 0.0) /
-                correlationProfile.size();
-
-            double squaredErrorSum = 0.0;
-            for (int correlationValue : correlationProfile)
-                squaredErrorSum += (correlationValue - correlationMean) *
-                                   (correlationValue - correlationMean);
-            const double correlationStdDev =
-                std::sqrt(squaredErrorSum / correlationProfile.size());
-
-            // Staerkste Verschiebung = Ort, an dem die Chipsequenz beginnt (delta).
-            const int bestDelta = static_cast<int>(
-                std::max_element(correlationProfile.begin(), correlationProfile.end(),
-                                 [](int valueA, int valueB)
-                                 { return std::abs(valueA) < std::abs(valueB); }) -
-                correlationProfile.begin());
+            // Mittelwert, Streuung und Peak in EINEM Durchlauf (vorher drei):
+            // Var(X) = E[X^2] - E[X]^2. Staerkste Verschiebung = delta des Peaks.
+            double sum = 0.0;
+            double sumSquares = 0.0;
+            int bestDelta = 0;
+            int bestAbs = 0;
+            for (int delta = 0; delta < CHIP_COUNT; ++delta)
+            {
+                const int value = correlationProfile[delta];
+                sum += value;
+                sumSquares += static_cast<double>(value) * value;
+                const int magnitude = std::abs(value);
+                if (magnitude > bestAbs)
+                {
+                    bestAbs = magnitude;
+                    bestDelta = delta;
+                }
+            }
+            const double correlationMean = sum / CHIP_COUNT;
+            double variance = sumSquares / CHIP_COUNT - correlationMean * correlationMean;
+            if (variance < 0.0) // numerische Rundung abfangen
+                variance = 0.0;
+            const double correlationStdDev = std::sqrt(variance);
 
             // Echter Treffer: Peak liegt mindestens 5 Sigma ueber dem Rauschen.
             // Vorzeichen des Peaks: positiv = Bit 1 (Sequenz unveraendert),
             //                       negativ = Bit 0 (Sequenz invertiert).
             const double peakZScore =
                 correlationStdDev > 0.0
-                    ? (std::abs(correlationProfile[bestDelta]) - correlationMean) /
-                          correlationStdDev
+                    ? (bestAbs - correlationMean) / correlationStdDev
                     : 0.0;
-
-#ifdef DEBUG
-            // Zwischenergebnis fuer jeden Satelliten ausgeben (nur im Debug-Build).
-            std::cerr << "[Debug] Satellit " << satelliteId
-                      << ": Peak = " << correlationProfile[bestDelta]
-                      << " (delta = " << bestDelta << ")"
-                      << ", Mittelwert = " << correlationMean
-                      << ", StdDev = " << correlationStdDev
-                      << ", Z-Wert = " << peakZScore << '\n';
-#endif
 
             if (peakZScore >= PEAK_Z_SCORE)
             {
@@ -215,11 +215,11 @@ int main(int argc, char *argv[])
 
     try
     {
+        // Laufzeitmessung (Versuch 3): monotone Uhr, Ausgabe auf stderr,
+        // damit die Ergebnis-Ausgabe auf stdout unveraendert bleibt.
+        const auto loadStart = std::chrono::steady_clock::now();
         const std::vector<int> sumSignal = loadSignal(argv[1]);
-#ifdef DEBUG
-        std::cerr << "[Debug] " << sumSignal.size() << " Chips aus "
-                  << argv[1] << " geladen.\n";
-#endif
+        const auto loadEnd = std::chrono::steady_clock::now();
         if (sumSignal.size() < CHIP_COUNT)
         {
             std::cerr << "Fehler: Summensignal muss mindestens " << CHIP_COUNT
@@ -227,7 +227,17 @@ int main(int argc, char *argv[])
             return EXIT_FAILURE;
         }
 
+        const auto decodeStart = std::chrono::steady_clock::now();
         const std::vector<Detection> detections = decode(sumSignal);
+        const auto decodeEnd = std::chrono::steady_clock::now();
+
+        std::cerr << "[Timing] loadSignal: "
+                  << std::chrono::duration<double, std::milli>(loadEnd - loadStart).count()
+                  << " ms\n";
+        std::cerr << "[Timing] decode: "
+                  << std::chrono::duration<double, std::milli>(decodeEnd - decodeStart).count()
+                  << " ms\n";
+
         for (const Detection &detection : detections)
         {
             std::cout << "Satellite " << detection.satelliteId

@@ -22,18 +22,6 @@ make run        # Decoder auf gps_sequence_7.txt laufen lassen
 make clean      # Binaries entfernen
 ```
 
-### Debug-Ausgabe
-
-Mit `make debug` wird eine Debug-Version gebaut (`-DDEBUG`, mit `-g`), die
-zusaetzlich zu den Ergebnissen auch Zwischenwerte pro Satellit auf
-`stderr` ausgibt: Peak-Wert und delta, Mittelwert, Standardabweichung und
-den Z-Score der Korrelation. Das hilft beim Nachvollziehen, warum ein
-Satellit erkannt wird (Z-Score >= 5) oder nicht.
-
-```bash
-make debug
-```
-
 Der Dateiname kann auch direkt als Kommandozeilenparameter uebergeben werden
 (Schritt 1 der Aufgabe):
 
@@ -76,3 +64,11 @@ Satelliten beginnt.
   auf ±1 quantisiert.
 - Genutzt werden nur STL-Klassen (`std::array`, `std::vector`, …) statt
   nativer C-Arrays, wie in der Aufgabe gefordert.
+- Kleine Optimierungen (ohne den Modulo-Operator zu entfernen – der bleibt
+  als Vergleichsbasis fuer Versuch 2/3):
+  - Modulo rechnet in **32 bit** (`unsigned`) statt 64 bit (`size_t`):
+    aus der teuren `divq` wird eine billigere `divl` (~10–20 % schneller).
+  - Mittelwert, Streuung und Peak in **einem** Durchlauf statt drei
+    (Var(X) = E[X²] − E[X]²) – kein `accumulate`/`max_element` mehr noetig.
+  - `detections.reserve(24)` – kein Realloc beim Sammeln der Treffer.
+  Die Entfernung des Modulo selbst ist bewusst Aufgabe 2.
